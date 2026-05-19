@@ -1,0 +1,454 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "DAUST Career - Placement & Tracking API",
+    "description": "Comprehensive, role-based REST API for managing the student internship lifecycle: account auto-provisioning, opportunities publishing, handshake negotiations, dual supervisor matching, progress logging, and final academic closures.",
+    "version": "2.0.0"
+  },
+  "servers": [
+    {
+      "url": "http://localhost:5000",
+      "description": "Local Development Server"
+    }
+  ],
+  "paths": {
+    "/api/auth/login": {
+      "post": {
+        "tags": ["Authentication"],
+        "summary": "Authenticate User",
+        "description": "Verifies institutional email credentials and generates a secure session token with dynamic routing payloads.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["email", "password"],
+                "properties": {
+                  "email": {
+                    "type": "string",
+                    "example": "mariama@mydaust.org"
+                  },
+                  "password": {
+                    "type": "string",
+                    "example": "Student@123"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Sign In",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "token": {
+                      "type": "string"
+                    },
+                    "user": {
+                      "type": "object",
+                      "properties": {
+                        "user_id": { "type": "integer" },
+                        "email": { "type": "string" },
+                        "role": { "type": "string", "example": "STUDENT" }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid Credentials"
+          }
+        }
+      }
+    },
+    "/api/auth/register-daust": {
+      "post": {
+        "tags": ["Authentication"],
+        "summary": "Auto-Provision or Password-Sync Account",
+        "description": "Fake LDAP entry point: Auto-provisions matching role accounts based on domain structures (`@mydaust.org` -> STUDENT, `@daust.org` -> PROFESSOR) and automatically synchronizes existing passwords.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["email", "password"],
+                "properties": {
+                  "email": {
+                    "type": "string",
+                    "example": "newstudent@mydaust.org"
+                  },
+                  "password": {
+                    "type": "string",
+                    "example": "SecurePass123"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Account successfully synced/created"
+          }
+        }
+      }
+    },
+    "/api/auth/register": {
+      "post": {
+        "tags": ["Authentication"],
+        "summary": "Invite Corporate Org Rep (Career Services Only)",
+        "description": "Career Service Staff registers a new corporate organization representative, instantly activating and verifying their credentials with default password `OrgRep@123`.",
+        "security": [{ "BearerAuth": [] }],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["fullName", "corporateEmail", "corporateName"],
+                "properties": {
+                  "fullName": {
+                    "type": "string",
+                    "example": "Amadou Diagne"
+                  },
+                  "corporateEmail": {
+                    "type": "string",
+                    "example": "hr@techvision.com"
+                  },
+                  "corporateName": {
+                    "type": "string",
+                    "example": "TechVision Ltd"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Corporate Org Rep successfully provisioned"
+          }
+        }
+      }
+    },
+    "/api/applications/opportunities": {
+      "get": {
+        "tags": ["Opportunities & Handshakes"],
+        "summary": "List All Active Internship Openings",
+        "description": "Allows logged-in students or administrators to browse active corporate openings.",
+        "security": [{ "BearerAuth": [] }],
+        "responses": {
+          "200": {
+            "description": "Successful retrieval of job list"
+          }
+        }
+      },
+      "post": {
+        "tags": ["Opportunities & Handshakes"],
+        "summary": "Publish New Internship Opening (Org Rep Only)",
+        "description": "Organizations can publish new internship openings specifying target majors, durations, and slots.",
+        "security": [{ "BearerAuth": [] }],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["jobTitle", "description", "targetMajor", "availableSlots"],
+                "properties": {
+                  "jobTitle": { "type": "string", "example": "Software Engineer Intern" },
+                  "description": { "type": "string", "example": "Frontend/Backend full stack development tasks." },
+                  "targetMajor": { "type": "string", "example": "Computer Science Engineering" },
+                  "availableSlots": { "type": "integer", "example": 3 }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Opportunity published"
+          }
+        }
+      }
+    },
+    "/api/applications/applications": {
+      "post": {
+        "tags": ["Opportunities & Handshakes"],
+        "summary": "Submit Internship Bid (Student Only)",
+        "description": "A student candidate sends a bid for an active opening, initiating application workflow.",
+        "security": [{ "BearerAuth": [] }],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["opportunityId"],
+                "properties": {
+                  "opportunityId": { "type": "integer", "example": 1 }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Application submitted successfully"
+          }
+        }
+      }
+    },
+    "/api/applications/applications/{id}/handshake": {
+      "post": {
+        "tags": ["Opportunities & Handshakes"],
+        "summary": "Mutate Application Handshake State",
+        "description": "Updates application state (e.g. extending an offer, or student accepting/declining). Sets placement state on acceptance.",
+        "security": [{ "BearerAuth": [] }],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": { "type": "integer" }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["action"],
+                "properties": {
+                  "action": {
+                    "type": "string",
+                    "enum": ["OFFER", "ACCEPT", "DECLINE", "REJECT"],
+                    "example": "ACCEPT"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Handshake state successfully advanced"
+          }
+        }
+      }
+    },
+    "/api/placements/pending": {
+      "get": {
+        "tags": ["Placement Administration"],
+        "summary": "List Pending Match Placements (Career Services Only)",
+        "description": "Returns placements with status `PENDING_APPROVAL` waiting for institutional activation.",
+        "security": [{ "BearerAuth": [] }],
+        "responses": {
+          "200": {
+            "description": "List of pending reviews"
+          }
+        }
+      }
+    },
+    "/api/placements/{id}/assign-supervisors": {
+      "put": {
+        "tags": ["Placement Administration"],
+        "summary": "Assign Supervisors and Activate Placement (Career Services Only)",
+        "description": "Attaches an Academic Supervisor (professor) and Professional Supervisor, transitioning state to `ACTIVE` under BR2 approval rules.",
+        "security": [{ "BearerAuth": [] }],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": { "type": "integer" }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["academicSupervisorId"],
+                "properties": {
+                  "academicSupervisorId": { "type": "integer", "example": 2 }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Supervisors mapped and contract activated successfully"
+          }
+        }
+      }
+    },
+    "/api/placements/{id}/invite-prof-supervisor": {
+      "post": {
+        "tags": ["Placement Administration"],
+        "summary": "Appoint Corporate Field Supervisor (Org Rep Only)",
+        "description": "Company representative registers and links a field mentor to the active student placement record.",
+        "security": [{ "BearerAuth": [] }],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": { "type": "integer" }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["full_name", "email"],
+                "properties": {
+                  "full_name": { "type": "string", "example": "Dr. Fall" },
+                  "email": { "type": "string", "example": "sfall@daust.org" }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Field supervisor assigned successfully"
+          }
+        }
+      }
+    },
+    "/api/tracking/reports": {
+      "get": {
+        "tags": ["Weekly Logs & Evaluations"],
+        "summary": "Retrieve Weekly Progress Logs",
+        "description": "Fetches a full audit list of weekly report submissions linked to the user's role.",
+        "security": [{ "BearerAuth": [] }],
+        "responses": {
+          "200": {
+            "description": "Reports array successfully queried"
+          }
+        }
+      },
+      "post": {
+        "tags": ["Weekly Logs & Evaluations"],
+        "summary": "Submit Weekly Internship Progress Log (Student Only)",
+        "description": "Under BR4 rules, active students upload summary progress updates for their target week index.",
+        "security": [{ "BearerAuth": [] }],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["placementId", "weekNumber", "logSummary"],
+                "properties": {
+                  "placementId": { "type": "integer", "example": 1 },
+                  "weekNumber": { "type": "integer", "example": 1 },
+                  "logSummary": { "type": "string", "example": "Built Light Mode dashboard views and resolved syntax build warnings." }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Report successfully stored"
+          }
+        }
+      }
+    },
+    "/api/tracking/reports/{id}/verify": {
+      "put": {
+        "tags": ["Weekly Logs & Evaluations"],
+        "summary": "Validate Report (Professional Supervisor Only)",
+        "description": "Professional field supervisor signs off and validates the student's progress report tasks.",
+        "security": [{ "BearerAuth": [] }],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": { "type": "integer" }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Report verified successfully"
+          }
+        }
+      }
+    },
+    "/api/tracking/reports/{id}/acknowledge": {
+      "put": {
+        "tags": ["Weekly Logs & Evaluations"],
+        "summary": "Acknowledge Report (Academic Supervisor Only)",
+        "description": "Academic supervisor reviews and signs off on the student's progress report.",
+        "security": [{ "BearerAuth": [] }],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": { "type": "integer" }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Report successfully acknowledged"
+          }
+        }
+      }
+    },
+    "/api/tracking/evaluation": {
+      "post": {
+        "tags": ["Weekly Logs & Evaluations"],
+        "summary": "Submit Student Final Appraisal Grade (Professional Supervisor Only)",
+        "description": "Saves professional grading metrics and qualitative feedback comments for student internship performance.",
+        "security": [{ "BearerAuth": [] }],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["placementId", "performanceGrade", "qualitativeFeedback"],
+                "properties": {
+                  "placementId": { "type": "integer", "example": 1 },
+                  "performanceGrade": { "type": "number", "example": 88.5 },
+                  "qualitativeFeedback": { "type": "string", "example": "Exceptional software design skill, prompt delivery, and highly collaborative." }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Evaluation saved successfully"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "BearerAuth": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "JWT"
+      }
+    }
+  }
+}
