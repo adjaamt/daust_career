@@ -180,6 +180,10 @@ const AdminSummary = () => {
                             <span className="w-2 h-2 rounded-full bg-blue-500" />
                             Academic Countersigned: <strong className="text-slate-700">{rec.acknowledged_reports}</strong>
                           </span>
+                          <span className="flex items-center gap-1.5">
+                            <Clock className="w-3.5 h-3.5 text-indigo-500 shrink-0" />
+                            Accumulated Hours: <strong className="text-slate-700">{rec.total_hours_worked || 0} Hrs</strong>
+                          </span>
                         </div>
 
                         {rec.performance_grade !== null ? (

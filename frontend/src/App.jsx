@@ -2,10 +2,6 @@ import React, { useState, useEffect } from 'react';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import axios from 'axios';
 
-// Component imports
-import Layout from './components/Layout';
-import Login from './pages/Login';
-
 // Student Page imports
 import StudentProfile from './pages/Student/Profile';
 import StudentApply from './pages/Student/Apply';
@@ -15,6 +11,12 @@ import StudentWeeklyLogs from './pages/Student/WeeklyLogs';
 import OrgCreateJob from './pages/OrgRep/CreateJob';
 import OrgMatchHandshake from './pages/OrgRep/MatchHandshake';
 import OrgManageInterns from './pages/OrgRep/ManageInterns';
+import OrgProfile from './pages/OrgRep/Profile';
+
+// Component imports
+import Layout from './components/Layout';
+import Login from './pages/Login';
+import DevTray from './components/DevTray';
 
 // Supervisor Page imports
 import SupVerifyLog from './pages/Supervisors/VerifyLog';
@@ -31,6 +33,17 @@ function App() {
   const [user, setUser] = useState(null);
   const [initialized, setInitialized] = useState(false);
 
+  const handleLogout = () => {
+    setUser(null);
+    localStorage.removeItem('user');
+    localStorage.removeItem('token');
+    delete axios.defaults.headers.common['Authorization'];
+  };
+
+  const handleLoginSuccess = (userData) => {
+    setUser(userData);
+  };
+
   useEffect(() => {
     // Session restoration
     const storedUser = localStorage.getItem('user');
@@ -40,19 +53,25 @@ function App() {
       setUser(JSON.parse(storedUser));
       axios.defaults.headers.common['Authorization'] = `Bearer ${storedToken}`;
     }
+
+    // Auto-logout on 401 Session Expiration
+    const interceptor = axios.interceptors.response.use(
+      (response) => response,
+      (error) => {
+        if (error.response && error.response.status === 401) {
+          handleLogout();
+          window.location.href = '/login';
+        }
+        return Promise.reject(error);
+      }
+    );
+
     setInitialized(true);
+
+    return () => {
+      axios.interceptors.response.eject(interceptor);
+    };
   }, []);
-
-  const handleLoginSuccess = (userData) => {
-    setUser(userData);
-  };
-
-  const handleLogout = () => {
-    setUser(null);
-    localStorage.removeItem('user');
-    localStorage.removeItem('token');
-    delete axios.defaults.headers.common['Authorization'];
-  };
 
   if (!initialized) {
     return (
@@ -152,6 +171,14 @@ function App() {
 
           {/* ORG_REP ROUTES */}
           <Route 
+            path="/org/profile" 
+            element={
+              <RoleRoute allowedRoles={['ORG_REP']}>
+                <OrgProfile />
+              </RoleRoute>
+            } 
+          />
+          <Route 
             path="/org/jobs" 
             element={
               <RoleRoute allowedRoles={['ORG_REP']}>
@@ -203,6 +230,14 @@ function App() {
               </RoleRoute>
             } 
           />
+          <Route 
+            path="/professor/close" 
+            element={
+              <RoleRoute allowedRoles={['ACAD_SUPERVISOR']}>
+                <AdminClosePlacement />
+              </RoleRoute>
+            } 
+          />
 
           {/* CAREER_STAFF ROUTES */}
           <Route 
@@ -242,6 +277,7 @@ function App() {
         {/* Catch-all Wildcard Route */}
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
+      <DevTray />
     </BrowserRouter>
   );
 }

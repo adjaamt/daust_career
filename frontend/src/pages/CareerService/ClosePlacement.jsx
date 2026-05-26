@@ -7,6 +7,7 @@ import GlassCard from '../../components/GlassCard';
 
 const ClosePlacement = () => {
   const [placements, setPlacements] = useState([]);
+  const [academicGrades, setAcademicGrades] = useState({});
   const [loading, setLoading] = useState(false);
   const [actioningId, setActioningId] = useState(null);
   const [message, setMessage] = useState('');
@@ -20,13 +21,24 @@ const ClosePlacement = () => {
     setLoading(true);
     setError('');
     try {
-      // In a real app we might have a specific active endpoint, but getAdminSummary or getAllPlacements is fine.
-      // Let's use tracking/summary because it returns ALL details including weekly report counts, final evaluations!
-      // This is perfectly dialect-safe and gives us the exact FinalEvaluation relation state.
-      const res = await axios.get('http://localhost:5000/api/tracking/summary');
+      const res = await axios.get('http://localhost:5000/api/placements/all');
       if (!res.data.error) {
-        // Filter active placements or show active ones at the top
-        const activeOnly = (res.data.data?.records || []).filter(r => r.lifecycle_state === 'ACTIVE');
+        const raw = res.data.data || [];
+        const mapped = raw.map(p => ({
+          placement_id: p.placement_id,
+          lifecycle_state: p.lifecycle_state,
+          start_date: p.start_date,
+          end_date: p.end_date,
+          academic_option: p.Student?.academic_option || 'N/A',
+          department: p.Student?.department || 'N/A',
+          corporate_name: p.Organization?.corporate_name || 'N/A',
+          total_reports: p.WeeklyReports?.length || 0,
+          validated_reports: p.WeeklyReports?.filter(r => r.professional_validated).length || 0,
+          acknowledged_reports: p.WeeklyReports?.filter(r => r.academic_acknowledged).length || 0,
+          performance_grade: p.FinalEvaluation ? p.FinalEvaluation.performance_grade : null,
+          student_name: p.Student?.full_name || 'Student'
+        }));
+        const activeOnly = mapped.filter(r => r.lifecycle_state === 'ACTIVE');
         setPlacements(activeOnly);
       }
     } catch (err) {
@@ -38,13 +50,25 @@ const ClosePlacement = () => {
   };
 
   const handleClose = async (placement_id) => {
+    const grade = academicGrades[placement_id];
+    if (!grade) {
+      setError('Please provide a final Academic Grade (0.00-20.00) before sealing records.');
+      return;
+    }
     setActioningId(placement_id);
     setMessage('');
     setError('');
     try {
-      const res = await axios.put(`http://localhost:5000/api/placements/${placement_id}/close`);
+      const res = await axios.put(`http://localhost:5000/api/placements/${placement_id}/close`, {
+        academic_grade: grade
+      });
       if (!res.data.error) {
         setMessage('Internship placement validated, graded, and marked COMPLETED successfully!');
+        setAcademicGrades(prev => {
+          const next = { ...prev };
+          delete next[placement_id];
+          return next;
+        });
         fetchPlacements();
         setTimeout(() => setMessage(''), 5000);
       }
@@ -103,7 +127,7 @@ const ClosePlacement = () => {
                   <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3">
                     <div>
                       <h3 className="text-base font-bold text-slate-800 leading-normal">
-                        Candidate Track: {p.academic_option} ({p.department})
+                        {p.student_name} • {p.academic_option} ({p.department})
                       </h3>
                       <p className="text-xs text-slate-500 font-semibold mt-0.5">
                         Internship location: <strong className="text-slate-700">{p.corporate_name}</strong>
@@ -147,7 +171,7 @@ const ClosePlacement = () => {
                   {isLocked && (
                     <div className="p-3.5 rounded-xl border border-amber-200 bg-amber-50 text-amber-700 text-xs font-medium flex items-center gap-2.5">
                       <Lock className="w-5 h-5 shrink-0 text-amber-600" />
-                      <span>BR-9 Exclusivity Lock: Placement cannot be closed or completed because the Professional Field Supervisor has not submitted the final evaluation.</span>
+                      <span>Exclusivity Lock: Placement cannot be closed or completed because the Professional Field Supervisor has not submitted the final evaluation.</span>
                     </div>
                   )}
 
@@ -158,18 +182,31 @@ const ClosePlacement = () => {
                       <span>Closure Status: {isLocked ? 'LOCKED' : 'READY TO CLOSE'}</span>
                     </div>
 
-                    <button
-                      onClick={() => handleClose(p.placement_id)}
-                      disabled={isLocked || actioningId !== null}
-                      className={`w-full sm:w-auto px-5 py-3 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-2 ${
-                        isLocked 
-                          ? 'bg-slate-100 text-slate-400 border border-slate-200 cursor-not-allowed shadow-none' 
-                          : 'glass-btn-primary cursor-pointer'
-                      }`}
-                    >
-                      <Check className="w-4 h-4 shrink-0" />
-                      {actioningId === p.placement_id ? 'Sealing Records...' : 'Seal & Close Placement'}
-                    </button>
+                    <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 w-full sm:w-auto">
+                      <input
+                        type="number"
+                        step="0.01"
+                        min="0"
+                        max="20"
+                        disabled={isLocked || actioningId !== null}
+                        value={academicGrades[p.placement_id] || ''}
+                        onChange={(e) => setAcademicGrades(prev => ({ ...prev, [p.placement_id]: e.target.value }))}
+                        placeholder="Academic Grade (0.0-20.0)"
+                        className="px-4 py-2.5 rounded-xl border border-slate-200 text-xs font-medium text-slate-700 bg-white placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500 disabled:opacity-50 disabled:bg-slate-50 w-full sm:w-44"
+                      />
+                      <button
+                        onClick={() => handleClose(p.placement_id)}
+                        disabled={isLocked || actioningId !== null || !academicGrades[p.placement_id]}
+                        className={`w-full sm:w-auto px-5 py-3 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-2 ${
+                          isLocked || !academicGrades[p.placement_id]
+                            ? 'bg-slate-100 text-slate-400 border border-slate-200 cursor-not-allowed shadow-none' 
+                            : 'glass-btn-primary cursor-pointer'
+                        }`}
+                      >
+                        <Check className="w-4 h-4 shrink-0" />
+                        {actioningId === p.placement_id ? 'Sealing Records...' : 'Seal & Close Placement'}
+                      </button>
+                    </div>
                   </div>
                 </div>
               </GlassCard>

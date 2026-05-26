@@ -281,6 +281,16 @@ const Opportunity = sequelize.define('Opportunity', {
   status: {
     type: DataTypes.ENUM('ACTIVE', 'CLOSED'),
     defaultValue: 'ACTIVE'
+  },
+  duration_months: {
+    type: DataTypes.INTEGER,
+    defaultValue: 3,
+    allowNull: false
+  },
+  tech_requirements: {
+    type: DataTypes.STRING(1000),
+    defaultValue: '',
+    allowNull: true
   }
 }, {
   tableName: 'internship_opportunities',
@@ -332,6 +342,14 @@ const Placement = sequelize.define('Placement', {
     defaultValue: 'PENDING_APPROVAL',
     allowNull: false
   },
+  active_student_lock: {
+    type: DataTypes.STRING(50),
+    allowNull: true,
+  },
+  academic_grade: {
+    type: DataTypes.STRING(10),
+    allowNull: true
+  },
   comments: {
     type: DataTypes.TEXT,
     allowNull: true
@@ -340,7 +358,22 @@ const Placement = sequelize.define('Placement', {
   tableName: 'placements',
   timestamps: true,
   createdAt: 'created_at',
-  updatedAt: 'updated_at'
+  updatedAt: 'updated_at',
+  indexes: [
+    {
+      unique: true,
+      fields: ['active_student_lock'],
+      name: 'unique_active_student'
+    }
+  ]
+});
+
+Placement.beforeValidate((placement) => {
+  if (placement.lifecycle_state === 'ACTIVE') {
+    placement.active_student_lock = String(placement.student_id);
+  } else {
+    placement.active_student_lock = null;
+  }
 });
 
 const WeeklyReport = sequelize.define('WeeklyReport', {
@@ -356,6 +389,11 @@ const WeeklyReport = sequelize.define('WeeklyReport', {
   log_summary: {
     type: DataTypes.TEXT,
     allowNull: false,
+  },
+  hours_worked: {
+    type: DataTypes.INTEGER,
+    defaultValue: 0,
+    allowNull: false
   },
   submitted_at: {
     type: DataTypes.DATE,
@@ -403,6 +441,45 @@ const FinalEvaluation = sequelize.define('FinalEvaluation', {
   }
 }, {
   tableName: 'final_evaluations',
+  timestamps: false
+});
+
+const AuditLog = sequelize.define('AuditLog', {
+  log_id: {
+    type: DataTypes.INTEGER,
+    primaryKey: true,
+    autoIncrement: true,
+  },
+  action: {
+    type: DataTypes.STRING(255), // e.g. 'PLACEMENT_STATE_MUTATION', 'COORDINATOR_REVIEW', 'SUPERVISOR_EVALUATION'
+    allowNull: false,
+  },
+  details: {
+    type: DataTypes.TEXT, // Serialized JSON detailing previous/new states or comments
+    allowNull: false,
+    get() {
+      const val = this.getDataValue('details');
+      try { return val ? JSON.parse(val) : {}; } catch (e) { return {}; }
+    },
+    set(val) {
+      this.setDataValue('details', JSON.stringify(val || {}));
+    }
+  },
+  performed_by: {
+    type: DataTypes.INTEGER,
+    allowNull: false,
+  },
+  performed_by_email: {
+    type: DataTypes.STRING(255),
+    allowNull: false,
+  },
+  timestamp: {
+    type: DataTypes.DATE,
+    defaultValue: DataTypes.NOW,
+    allowNull: false,
+  }
+}, {
+  tableName: 'audit_logs',
   timestamps: false
 });
 
@@ -466,6 +543,10 @@ WeeklyReport.belongsTo(Placement, { foreignKey: 'placement_id' });
 Placement.hasOne(FinalEvaluation, { foreignKey: 'placement_id', onDelete: 'CASCADE' });
 FinalEvaluation.belongsTo(Placement, { foreignKey: 'placement_id' });
 
+// Audit Logs associations
+AuditLog.belongsTo(User, { foreignKey: 'performed_by', onDelete: 'CASCADE' });
+User.hasMany(AuditLog, { foreignKey: 'performed_by' });
+
 // ==========================================
 // 6. DB SYNC UTILITY
 // ==========================================
@@ -488,5 +569,6 @@ module.exports = {
   Application,
   Placement,
   WeeklyReport,
-  FinalEvaluation
+  FinalEvaluation,
+  AuditLog
 };

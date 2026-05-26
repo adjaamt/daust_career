@@ -99,9 +99,15 @@ const VerifyLog = () => {
                       Intern at: <strong className="text-slate-700">{rep.Placement?.Organization?.corporate_name}</strong>
                     </p>
                   </div>
-                  <div className="flex items-center gap-2 text-xs text-slate-500 font-medium">
-                    <Calendar className="w-4 h-4 shrink-0" />
-                    <span>Submitted: {new Date(rep.submitted_at).toLocaleDateString()}</span>
+                  <div className="flex items-center gap-3 text-xs text-slate-500 font-medium">
+                    <span className="px-2.5 py-0.5 rounded-md bg-indigo-50 border border-indigo-100 flex items-center gap-1 font-semibold text-[10px] text-indigo-600">
+                      <Clock className="w-3 h-3 text-indigo-500" />
+                      {rep.hours_worked} Hours Worked
+                    </span>
+                    <div className="flex items-center gap-1">
+                      <Calendar className="w-4 h-4 shrink-0 text-slate-400" />
+                      <span>Submitted: {new Date(rep.submitted_at).toLocaleDateString()}</span>
+                    </div>
                   </div>
                 </div>
 

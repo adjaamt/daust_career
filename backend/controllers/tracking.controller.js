@@ -9,26 +9,39 @@ const {
   ProfSupervisor,
   User,
 } = require('../models');
+const { logAudit } = require('../utils/audit');
 
 const isPlacementFrozen = (state) => ['COMPLETED', 'TERMINATED'].includes(state);
 
 const submitWeeklyReport = async (req, res) => {
   try {
-    const { placement_id, week_number, log_summary } = req.body;
+    const { placement_id, week_number, log_summary, hours_worked } = req.body;
     const placement = await Placement.findByPk(placement_id);
     if (!placement) return res.status(404).json({ error: true, message: 'Placement not found.', code: 'RESOURCE_NOT_FOUND' });
 
     const student = await Student.findOne({ where: { user_id: req.user.user_id } });
     if (!student || placement.student_id !== student.student_id) {
-      return res.status(403).json({ error: true, message: 'BR-7: You can only submit logs for your own placement.', code: 'AUTH_OWNERSHIP_VIOLATION' });
+      return res.status(403).json({
+        error: true,
+        message: 'Ownership Verification: You can only submit logs for your own placement.',
+        code: 'AUTH_OWNERSHIP_VIOLATION'
+      });
     }
 
     if (isPlacementFrozen(placement.lifecycle_state)) {
-      return res.status(400).json({ error: true, message: 'BR-6: Cannot submit weekly logs on a completed/terminated placement.', code: 'PLACEMENT_FROZEN' });
+      return res.status(400).json({
+        error: true,
+        message: 'Frozen Placement Guard: Cannot submit weekly logs on a completed/terminated placement.',
+        code: 'PLACEMENT_FROZEN'
+      });
     }
 
     if (placement.lifecycle_state !== 'ACTIVE') {
-      return res.status(400).json({ error: true, message: `BR-4: Weekly progress logs can only be submitted for ACTIVE placements. Current state: '${placement.lifecycle_state}'.`, code: 'PLACEMENT_NOT_ACTIVE' });
+      return res.status(400).json({
+        error: true,
+        message: `Active Logging Constraint: Weekly progress logs can only be submitted for ACTIVE placements. Current state: '${placement.lifecycle_state}'.`,
+        code: 'PLACEMENT_NOT_ACTIVE'
+      });
     }
 
     const existing = await WeeklyReport.findOne({ where: { placement_id, week_number } });
@@ -40,6 +53,7 @@ const submitWeeklyReport = async (req, res) => {
       placement_id,
       week_number: parseInt(week_number, 10),
       log_summary,
+      hours_worked: parseInt(hours_worked, 10) || 0,
       submitted_at: new Date(),
       professional_validated: false,
       academic_acknowledged: false,
@@ -54,6 +68,16 @@ const submitWeeklyReport = async (req, res) => {
 
 const getReports = async (req, res) => {
   try {
+    // Strict Supervision Information Privacy role verification
+    const allowedRoles = ['STUDENT', 'PROF_SUPERVISOR', 'ACAD_SUPERVISOR', 'CAREER_STAFF'];
+    if (!allowedRoles.includes(req.user.role)) {
+      return res.status(403).json({
+        error: true,
+        message: 'Supervision Information Privacy: Your role is unauthorized to retrieve student weekly logs.',
+        code: 'AUTH_PRIVACY_BLOCKED'
+      });
+    }
+
     let placementWhere = {};
     if (req.user.role === 'STUDENT') {
       const student = await Student.findOne({ where: { user_id: req.user.user_id } });
@@ -92,7 +116,7 @@ const verifyFieldReport = async (req, res) => {
     if (!report) return res.status(404).json({ error: true, message: 'Report not found.', code: 'RESOURCE_NOT_FOUND' });
 
     if (isPlacementFrozen(report.Placement.lifecycle_state)) {
-      return res.status(400).json({ error: true, message: 'BR-6: Cannot verify reports on a completed/terminated placement.', code: 'PLACEMENT_FROZEN' });
+      return res.status(400).json({ error: true, message: 'Cannot verify reports on a completed/terminated placement.', code: 'PLACEMENT_FROZEN' });
     }
 
     const prof = await ProfSupervisor.findOne({ where: { user_id: req.user.user_id } });
@@ -124,7 +148,7 @@ const acknowledgeFacultyReport = async (req, res) => {
     if (!report) return res.status(404).json({ error: true, message: 'Report not found.', code: 'RESOURCE_NOT_FOUND' });
 
     if (isPlacementFrozen(report.Placement.lifecycle_state)) {
-      return res.status(400).json({ error: true, message: 'BR-6: Cannot acknowledge reports on a completed/terminated placement.', code: 'PLACEMENT_FROZEN' });
+      return res.status(400).json({ error: true, message: 'Cannot acknowledge reports on a completed/terminated placement.', code: 'PLACEMENT_FROZEN' });
     }
 
     const acad = await AcadSupervisor.findOne({ where: { user_id: req.user.user_id } });
@@ -136,11 +160,10 @@ const acknowledgeFacultyReport = async (req, res) => {
       });
     }
 
-    // ST-05: Sequential Sign-off constraint
     if (!report.professional_validated) {
       return res.status(403).json({
         error: true,
-        message: 'Out-of-order supervision sign-off block: Professional supervisor must sign off first.',
+        message: 'Professional supervisor must sign off first.',
         code: 'PROFESSIONAL_VALIDATION_REQUIRED',
       });
     }
@@ -164,14 +187,14 @@ const submitFinalEvaluation = async (req, res) => {
     if (!placement) return res.status(404).json({ error: true, message: 'Placement not found.', code: 'RESOURCE_NOT_FOUND' });
 
     if (isPlacementFrozen(placement.lifecycle_state)) {
-      return res.status(400).json({ error: true, message: 'BR-6: Cannot submit evaluation for a completed/terminated placement.', code: 'PLACEMENT_FROZEN' });
+      return res.status(400).json({ error: true, message: 'Cannot submit evaluation for a completed/terminated placement.', code: 'PLACEMENT_FROZEN' });
     }
 
     const prof = await ProfSupervisor.findOne({ where: { user_id: req.user.user_id } });
     if (!prof || placement.professional_supervisor_id !== prof.prof_supervisor_id) {
       return res.status(403).json({
         error: true,
-        message: 'BR-5: Only the professional supervisor explicitly assigned to this placement can submit the final evaluation.',
+        message: 'Only the professional supervisor explicitly assigned to this placement can submit the final evaluation.',
         code: 'AUTH_SUPERVISOR_MISMATCH',
       });
     }
@@ -197,6 +220,8 @@ const submitFinalEvaluation = async (req, res) => {
       submitted_at: new Date(),
     });
 
+    await logAudit(req, 'SUPERVISOR_EVALUATION', { placement_id, performance_grade: grade });
+
     return res.status(201).json({ error: false, message: 'Final evaluation submitted successfully.', data: evaluation });
   } catch (err) {
     console.error('[tracking.controller] submitFinalEvaluation:', err);
@@ -206,7 +231,6 @@ const submitFinalEvaluation = async (req, res) => {
 
 const getAdminSummary = async (req, res) => {
   try {
-    // Database-agnostic query using ORM fetching with full aggregations for zero SQLite/MySQL errors!
     const placements = await Placement.findAll({
       include: [
         Student,
@@ -236,7 +260,8 @@ const getAdminSummary = async (req, res) => {
         qualitative_feedback: fe ? fe.qualitative_feedback : null,
         total_reports: reports.length,
         validated_reports: reports.filter(r => r.professional_validated).length,
-        acknowledged_reports: reports.filter(r => r.academic_acknowledged).length
+        acknowledged_reports: reports.filter(r => r.academic_acknowledged).length,
+        total_hours_worked: reports.reduce((sum, r) => sum + (r.hours_worked || 0), 0)
       };
     });
 
@@ -267,3 +292,4 @@ module.exports = {
   submitFinalEvaluation,
   getAdminSummary,
 };
+

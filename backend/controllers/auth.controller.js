@@ -270,4 +270,48 @@ const acceptInvite = async (req, res) => {
   }
 };
 
-module.exports = { login, logout, registerDaust, register, verifyEmail, acceptInvite };
+const forgotPassword = async (req, res) => {
+  const { email } = req.body;
+  try {
+    const user = await User.findOne({ where: { email } });
+    if (!user) return res.status(404).json({ error: true, message: 'User not found.' });
+    const code = Math.floor(100000 + Math.random() * 900000).toString();
+    user.verification_token = code; // Re-use token slot for recovery code
+    await user.save();
+    
+    // Log using simulated email tray
+    const { getMailLogs } = require('../utils/email');
+    const mailStore = getMailLogs();
+    mailStore.unshift({
+      id: Date.now() + Math.random().toString(36).substr(2, 5),
+      timestamp: new Date(),
+      to: email,
+      subject: "DAUST IPTS - Password Recovery Request",
+      content: `Verification code to reset your password is: <strong>${code}</strong>`,
+      type: "RECOVERY"
+    });
+    console.log(`🔑 [Password Reset] Mock verification code for ${email}: ${code}`);
+    return res.status(200).json({ error: false, message: 'Recovery code logged in server console and simulated mail log.' });
+  } catch (err) {
+    console.error('[auth.controller] forgotPassword error:', err);
+    return res.status(500).json({ error: true, message: 'Server error during password recovery initiation.' });
+  }
+};
+
+const resetPassword = async (req, res) => {
+  const { email, code, newPassword } = req.body;
+  try {
+    const user = await User.findOne({ where: { email, verification_token: code } });
+    if (!user) return res.status(400).json({ error: true, message: 'Invalid email or verification code.' });
+    user.password_hash = await bcrypt.hash(newPassword, 12);
+    user.verification_token = null;
+    await user.save();
+    return res.status(200).json({ error: false, message: 'Password reset successfully!' });
+  } catch (err) {
+    console.error('[auth.controller] resetPassword error:', err);
+    return res.status(500).json({ error: true, message: 'Server error during password reset.' });
+  }
+};
+
+module.exports = { login, logout, registerDaust, register, verifyEmail, acceptInvite, forgotPassword, resetPassword };
+

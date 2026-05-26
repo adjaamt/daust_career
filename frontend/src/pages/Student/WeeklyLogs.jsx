@@ -10,6 +10,7 @@ const WeeklyLogs = () => {
   const [activePlacement, setActivePlacement] = useState(null);
   const [reports, setReports] = useState([]);
   const [weekNumber, setWeekNumber] = useState('');
+  const [hoursWorked, setHoursWorked] = useState('');
   const [logSummary, setLogSummary] = useState('');
   
   const [loading, setLoading] = useState(false);
@@ -50,8 +51,8 @@ const WeeklyLogs = () => {
   const handleSubmitLog = async (e) => {
     e.preventDefault();
     if (!activePlacement) return;
-    if (!weekNumber || !logSummary) {
-      setError('Please fill in all log fields.');
+    if (!weekNumber || !logSummary || !hoursWorked) {
+      setError('Please fill in all log fields, including hours worked.');
       return;
     }
 
@@ -63,12 +64,14 @@ const WeeklyLogs = () => {
       const res = await axios.post('http://localhost:5000/api/tracking/reports', {
         placement_id: activePlacement.placement_id,
         week_number: parseInt(weekNumber, 10),
-        log_summary: logSummary
+        log_summary: logSummary,
+        hours_worked: parseInt(hoursWorked, 10) || 0
       });
 
       if (!res.data.error) {
         setMessage('Weekly progress report logged successfully!');
         setWeekNumber('');
+        setHoursWorked('');
         setLogSummary('');
         fetchPlacementData();
         setTimeout(() => setMessage(''), 3000);
@@ -176,6 +179,20 @@ const WeeklyLogs = () => {
                 </div>
 
                 <div>
+                  <label className="block text-xs font-semibold text-slate-500 uppercase tracking-wider mb-2">Hours Worked</label>
+                  <input
+                    type="number"
+                    required
+                    min="1"
+                    max="100"
+                    value={hoursWorked}
+                    onChange={(e) => setHoursWorked(e.target.value)}
+                    placeholder="e.g. 40"
+                    className="w-full px-4 py-3 glass-input rounded-xl text-sm"
+                  />
+                </div>
+
+                <div>
                   <label className="block text-xs font-semibold text-slate-500 uppercase tracking-wider mb-2">Log Summary (Activity details)</label>
                   <textarea
                     required
@@ -234,6 +251,10 @@ const WeeklyLogs = () => {
                             W{rep.week_number}
                           </span>
                           <span className="text-sm font-bold text-slate-800">Week {rep.week_number} Activity Report</span>
+                          <span className="px-2 py-0.5 rounded-md bg-slate-50 border border-slate-100 flex items-center gap-1 font-semibold text-[10px] text-slate-500">
+                            <Clock className="w-3 h-3 text-indigo-500" />
+                            {rep.hours_worked} Hours
+                          </span>
                         </div>
                         <div className="flex items-center gap-2">
                           <Calendar className="w-3.5 h-3.5 text-slate-400" />

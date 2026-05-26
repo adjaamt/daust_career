@@ -10,6 +10,8 @@ const CreateJob = () => {
   const [jobTitle, setJobTitle] = useState('');
   const [description, setDescription] = useState('');
   const [slots, setSlots] = useState('1');
+  const [duration, setDuration] = useState('3');
+  const [techRequirements, setTechRequirements] = useState('');
   
   const [loading, setLoading] = useState(false);
   const [posting, setPosting] = useState(false);
@@ -51,7 +53,9 @@ const CreateJob = () => {
       const res = await axios.post('http://localhost:5000/api/applications/opportunities', {
         job_title: jobTitle,
         description,
-        available_slots: parseInt(slots, 10)
+        available_slots: parseInt(slots, 10),
+        duration_months: parseInt(duration, 10),
+        tech_requirements: techRequirements
       });
 
       if (!res.data.error) {
@@ -59,6 +63,8 @@ const CreateJob = () => {
         setJobTitle('');
         setDescription('');
         setSlots('1');
+        setDuration('3');
+        setTechRequirements('');
         fetchOpportunities();
       }
     } catch (err) {
@@ -111,6 +117,13 @@ const CreateJob = () => {
 
                     <p className="text-xs text-slate-600 font-sans leading-relaxed line-clamp-3">{opp.description}</p>
 
+                    <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-500 pt-1.5">
+                      <span>Duration: <strong className="text-indigo-600">{opp.duration_months} {opp.duration_months === 1 ? 'Month' : 'Months'}</strong></span>
+                      {opp.tech_requirements && (
+                        <span className="truncate">Tech: <strong className="text-slate-700">{opp.tech_requirements}</strong></span>
+                      )}
+                    </div>
+
                     <div className="flex items-center justify-between pt-2 border-t border-slate-100 bg-slate-50 p-2.5 rounded-lg text-xs font-medium text-slate-500">
                       <span>Available Slots: <strong className="text-slate-800">{opp.available_slots}</strong></span>
                       <span>Posted: <strong className="text-slate-800">{new Date(opp.created_at || Date.now()).toLocaleDateString()}</strong></span>
@@ -162,16 +175,42 @@ const CreateJob = () => {
                 />
               </div>
 
+              <div className="grid grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-500 uppercase tracking-wider mb-2">Available Slots</label>
+                  <input
+                    type="number"
+                    required
+                    min="1"
+                    max="10"
+                    value={slots}
+                    onChange={(e) => setSlots(e.target.value)}
+                    placeholder="e.g. 1"
+                    className="w-full px-4 py-3.5 glass-input rounded-xl text-sm font-semibold"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-500 uppercase tracking-wider mb-2">Duration (Months)</label>
+                  <input
+                    type="number"
+                    required
+                    min="1"
+                    max="12"
+                    value={duration}
+                    onChange={(e) => setDuration(e.target.value)}
+                    placeholder="e.g. 3"
+                    className="w-full px-4 py-3.5 glass-input rounded-xl text-sm font-semibold"
+                  />
+                </div>
+              </div>
+
               <div>
-                <label className="block text-xs font-semibold text-slate-500 uppercase tracking-wider mb-2">Available Slots</label>
+                <label className="block text-xs font-semibold text-slate-500 uppercase tracking-wider mb-2">Technical Requirements (Comma Separated)</label>
                 <input
-                  type="number"
-                  required
-                  min="1"
-                  max="10"
-                  value={slots}
-                  onChange={(e) => setSlots(e.target.value)}
-                  placeholder="e.g. 1"
+                  type="text"
+                  value={techRequirements}
+                  onChange={(e) => setTechRequirements(e.target.value)}
+                  placeholder="e.g. React, Node.js, SQL, Git"
                   className="w-full px-4 py-3.5 glass-input rounded-xl text-sm font-semibold"
                 />
               </div>

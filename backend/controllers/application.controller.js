@@ -1,5 +1,5 @@
 const { Op } = require('sequelize');
-const { Student, Opportunity, Application, Organization, OrgRep } = require('../models');
+const { Student, Opportunity, Application, Organization, OrgRep, Placement } = require('../models');
 
 const VALID_APPLICATION_TRANSITIONS = {
   PENDING:   ['RETRACTED', 'OFFERED', 'REJECTED'],
@@ -60,12 +60,14 @@ const createOpportunity = async (req, res) => {
     const orgRep = await OrgRep.findOne({ where: { user_id: req.user.user_id } });
     if (!orgRep) return res.status(404).json({ error: true, message: 'OrgRep profile not found.', code: 'RESOURCE_NOT_FOUND' });
     
-    const { job_title, description, available_slots } = req.body;
+    const { job_title, description, available_slots, duration_months, tech_requirements } = req.body;
     const opportunity = await Opportunity.create({ 
       organization_id: orgRep.organization_id, 
       job_title, 
       description, 
       available_slots: parseInt(available_slots, 10) || 1, 
+      duration_months: parseInt(duration_months, 10) || 3,
+      tech_requirements: tech_requirements || '',
       status: 'ACTIVE' 
     });
     return res.status(201).json({ error: false, message: 'Opportunity created successfully.', data: opportunity });
@@ -80,6 +82,21 @@ const submitApplication = async (req, res) => {
     if (req.user.role !== 'STUDENT') return res.status(403).json({ error: true, message: 'Only students can apply.' });
     const student = await Student.findOne({ where: { user_id: req.user.user_id } });
     if (!student) return res.status(404).json({ error: true, message: 'Student profile not found.', code: 'RESOURCE_NOT_FOUND' });
+
+    // Check if the student has an active placement (BR1 / Use Case Submit Application Step 3)
+    const activePlacement = await Placement.findOne({
+      where: {
+        student_id: student.student_id,
+        lifecycle_state: 'ACTIVE'
+      }
+    });
+    if (activePlacement) {
+      return res.status(400).json({
+        error: true,
+        message: 'Cannot submit application. You already have an active internship placement.',
+        code: 'ACTIVE_PLACEMENT_EXISTS'
+      });
+    }
 
     const { opportunity_id } = req.body;
     const opportunity = await Opportunity.findByPk(opportunity_id);
@@ -146,6 +163,32 @@ const retractApplication = async (req, res) => {
   }
 };
 
+const extendOffer = async (req, res, application, allowed) => {
+  if (req.user.role !== 'ORG_REP') return res.status(403).json({ error: true, message: 'Only corporate representatives can extend offers.', code: 'AUTH_INSUFFICIENT_ROLE' });
+  if (!allowed.includes('OFFERED')) return res.status(400).json({ error: true, message: `Invalid transition to 'OFFERED'.`, code: 'INVALID_STATE_TRANSITION' });
+
+  await application.update({ status: 'OFFERED' });
+  return res.status(200).json({ error: false, message: 'Offer extended successfully.', data: application });
+};
+
+const acceptOffer = async (req, res, application, allowed, student) => {
+  if (application.student_id !== student.student_id) return res.status(403).json({ error: true, message: 'Not authorized for this application.', code: 'AUTH_OWNERSHIP_VIOLATION' });
+  if (!allowed.includes('ACCEPTED')) return res.status(400).json({ error: true, message: `Invalid transition to 'ACCEPTED'.`, code: 'INVALID_STATE_TRANSITION' });
+
+  await application.update({ status: 'ACCEPTED' });
+
+  // Spawn placement in PENDING_APPROVAL status (as per Use Case 6 / Sequence 2)
+  const { Placement } = require('../models');
+  await Placement.create({
+    student_id: application.student_id,
+    organization_id: application.Opportunity.organization_id,
+    lifecycle_state: 'PENDING_APPROVAL',
+    comments: `Offer accepted by student. Awaiting Career Services supervisor assignments & activation.`
+  });
+  console.log(`[Handshake] Accepted Offer! Pending Placement initialized for student_id: ${application.student_id}`);
+  return res.status(200).json({ error: false, message: 'Offer accepted successfully.', data: application });
+};
+
 const handshake = async (req, res) => {
   try {
     const { action } = req.body;
@@ -158,11 +201,7 @@ const handshake = async (req, res) => {
     const allowed = VALID_APPLICATION_TRANSITIONS[currentStatus] || [];
 
     if (action === 'OFFER') {
-      if (req.user.role !== 'ORG_REP') return res.status(403).json({ error: true, message: 'Only corporate representatives can extend offers.', code: 'AUTH_INSUFFICIENT_ROLE' });
-      if (!allowed.includes('OFFERED')) return res.status(400).json({ error: true, message: `Invalid transition from '${currentStatus}' to 'OFFERED'.`, code: 'INVALID_STATE_TRANSITION' });
-
-      await application.update({ status: 'OFFERED' });
-      return res.status(200).json({ error: false, message: 'Offer extended successfully.', data: application });
+      return await extendOffer(req, res, application, allowed);
     }
 
     if (action === 'ACCEPT' || action === 'DECLINE') {
@@ -174,21 +213,12 @@ const handshake = async (req, res) => {
       const targetStatus = action === 'ACCEPT' ? 'ACCEPTED' : 'DECLINED';
       if (!allowed.includes(targetStatus)) return res.status(400).json({ error: true, message: `Invalid transition from '${currentStatus}' to '${targetStatus}'.`, code: 'INVALID_STATE_TRANSITION' });
 
-      await application.update({ status: targetStatus });
-
-      // If ACCEPTED, this triggers placement generation (in status PENDING_APPROVAL) as per Sequence 2
-      if (targetStatus === 'ACCEPTED') {
-        const { Placement } = require('../models');
-        await Placement.create({
-          student_id: application.student_id,
-          organization_id: application.Opportunity.organization_id,
-          lifecycle_state: 'PENDING_APPROVAL',
-          comments: `Offer accepted by student. Awaiting Career Services supervisor assignments & activation.`
-        });
-        console.log(`[Handshake] Accepted Offer! Pending Placement initialized for student_id: ${application.student_id}`);
+      if (action === 'ACCEPT') {
+        return await acceptOffer(req, res, application, allowed, student);
+      } else {
+        await application.update({ status: 'DECLINED' });
+        return res.status(200).json({ error: false, message: 'Offer declined successfully.', data: application });
       }
-
-      return res.status(200).json({ error: false, message: `Offer ${targetStatus.toLowerCase()} successfully.`, data: application });
     }
 
     return res.status(400).json({ error: true, message: `Unknown action '${action}'.`, code: 'INVALID_ACTION' });
@@ -252,6 +282,44 @@ const getAcceptedApplications = async (req, res) => {
   }
 };
 
+const updateOrgProfile = async (req, res) => {
+  try {
+    const orgRep = await OrgRep.findOne({ where: { user_id: req.user.user_id } });
+    if (!orgRep) return res.status(404).json({ error: true, message: 'OrgRep profile not found.' });
+    const org = await Organization.findByPk(orgRep.organization_id);
+    if (!org) return res.status(404).json({ error: true, message: 'Organization profile not found.' });
+    
+    const { corporate_name, industry_sector, corporate_address, contact_phone, full_name, job_title } = req.body;
+    await org.update({
+      ...(corporate_name !== undefined && { corporate_name }),
+      ...(industry_sector !== undefined && { industry_sector }),
+      ...(corporate_address !== undefined && { corporate_address }),
+    });
+    await orgRep.update({
+      ...(full_name !== undefined && { full_name }),
+      ...(job_title !== undefined && { job_title }),
+      ...(contact_phone !== undefined && { contact_phone }),
+    });
+    return res.status(200).json({ error: false, message: 'Corporate profile updated successfully.', data: { org, orgRep } });
+  } catch (err) {
+    console.error('[application.controller] updateOrgProfile:', err);
+    return res.status(500).json({ error: true, message: 'Failed to update organization profile.', code: 'SERVER_ERROR' });
+  }
+};
+
+const getOrgProfile = async (req, res) => {
+  try {
+    const orgRep = await OrgRep.findOne({ where: { user_id: req.user.user_id } });
+    if (!orgRep) return res.status(404).json({ error: true, message: 'OrgRep profile not found.' });
+    const org = await Organization.findByPk(orgRep.organization_id);
+    if (!org) return res.status(404).json({ error: true, message: 'Organization profile not found.' });
+    return res.status(200).json({ error: false, data: { org, orgRep } });
+  } catch (err) {
+    console.error('[application.controller] getOrgProfile:', err);
+    return res.status(500).json({ error: true, message: 'Failed to retrieve organization profile.', code: 'SERVER_ERROR' });
+  }
+};
+
 module.exports = {
   getStudentProfile,
   updateStudentProfile,
@@ -263,5 +331,9 @@ module.exports = {
   handshake,
   getOrgApplications,
   getOrgOpportunities,
-  getAcceptedApplications
+  getAcceptedApplications,
+  extendOffer,
+  acceptOffer,
+  updateOrgProfile,
+  getOrgProfile
 };

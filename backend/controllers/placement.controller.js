@@ -14,6 +14,7 @@ const {
   User,
 } = require('../models');
 const { sendInvitationEmail } = require('../utils/email');
+const { logAudit } = require('../utils/audit');
 
 const isPlacementFrozen = (state) => ['COMPLETED', 'TERMINATED'].includes(state);
 
@@ -62,6 +63,8 @@ const getAllPlacements = async (req, res) => {
         { model: Organization },
         { model: AcadSupervisor, as: 'AcademicSupervisor' },
         { model: ProfSupervisor, as: 'ProfessionalSupervisor' },
+        { model: require('../models').WeeklyReport },
+        { model: require('../models').FinalEvaluation }
       ],
       order: [['placement_id', 'DESC']],
     });
@@ -80,7 +83,7 @@ const reviewPlacement = async (req, res) => {
     if (placement.lifecycle_state !== 'PENDING_APPROVAL') {
       return res.status(400).json({
         error: true,
-        message: `BR-2: Placement must be pending to be reviewed. Current state: '${placement.lifecycle_state}'.`,
+        message: `Placement must be pending to be reviewed. Current state: '${placement.lifecycle_state}'.`,
         code: 'INVALID_STATE_TRANSITION',
       });
     }
@@ -90,17 +93,17 @@ const reviewPlacement = async (req, res) => {
       return res.status(400).json({ error: true, message: "Status must be 'ACTIVE', 'REVISION_REQUIRED' or 'TERMINATED'." });
     }
 
-    // BR-3: Academic supervisor must be assigned
+    // Academic and Professional supervisor must be assigned
     if (status === 'ACTIVE') {
-      if (!placement.academic_supervisor_id) {
+      if (!placement.academic_supervisor_id || !placement.professional_supervisor_id) {
         return res.status(400).json({
           error: true,
-          message: 'BR-3: Cannot activate placement. An Academic Supervisor must be appointed first.',
+          message: 'Cannot activate placement. Both an Academic Supervisor and a Professional Supervisor must be appointed first.',
           code: 'SUPERVISORS_NOT_ASSIGNED',
         });
       }
 
-      // BR-1: Programmatic Exclusivity Check
+      // Programmatic Exclusivity Check
       const activePlacement = await Placement.findOne({
         where: {
           student_id: placement.student_id,
@@ -110,13 +113,14 @@ const reviewPlacement = async (req, res) => {
       if (activePlacement) {
         return res.status(409).json({
           error: true,
-          message: 'BR-1: Student already has an ACTIVE placement. Mutual exclusivity prevents multiple active contracts.',
+          message: 'Student already has an ACTIVE placement. Mutual exclusivity prevents multiple active contracts.',
           code: 'DUPLICATE_ACTIVE_PLACEMENT'
         });
       }
     }
 
     const staff = await CareerStaff.findOne({ where: { user_id: req.user.user_id } });
+    const previousState = placement.lifecycle_state;
 
     await placement.update({
       lifecycle_state: status,
@@ -124,11 +128,18 @@ const reviewPlacement = async (req, res) => {
       comments: comments || placement.comments
     });
 
+    await logAudit(req, 'PLACEMENT_STATE_MUTATION', { placement_id: placement.placement_id, old_state: previousState, new_state: status, comments });
+
     return res.status(200).json({ error: false, message: `Placement state updated to '${status}'.`, data: placement });
   } catch (err) {
     console.error('[placement.controller] reviewPlacement:', err);
     return res.status(500).json({ error: true, message: 'Failed to review placement.', code: 'SERVER_ERROR' });
   }
+};
+
+const activatePlacement = async (req, res) => {
+  req.body.status = 'ACTIVE';
+  return await reviewPlacement(req, res);
 };
 
 const resubmitPlacement = async (req, res) => {
@@ -166,22 +177,39 @@ const assignSupervisors = async (req, res) => {
     if (!placement) return res.status(404).json({ error: true, message: 'Placement not found.' });
 
     if (isPlacementFrozen(placement.lifecycle_state)) {
-      return res.status(400).json({ error: true, message: 'BR-6: Placement is frozen and cannot be modified.' });
+      return res.status(400).json({ error: true, message: 'Placement is frozen and cannot be modified.' });
     }
 
-    const { acad_supervisor_id } = req.body;
-    if (!acad_supervisor_id) {
-      return res.status(400).json({ error: true, message: 'Academic supervisor is required.' });
+    const { acad_supervisor_id, professional_supervisor_id } = req.body;
+    if (!acad_supervisor_id && !professional_supervisor_id) {
+      return res.status(400).json({ error: true, message: 'At least one supervisor ID is required.' });
     }
 
-    const professor = await AcadSupervisor.findByPk(acad_supervisor_id);
-    if (!professor) return res.status(404).json({ error: true, message: 'Academic professor not found.' });
+    const updates = {};
+    if (acad_supervisor_id) {
+      const professor = await AcadSupervisor.findByPk(acad_supervisor_id);
+      if (!professor) return res.status(404).json({ error: true, message: 'Academic professor not found.' });
+      updates.academic_supervisor_id = acad_supervisor_id;
+    }
 
-    await placement.update({ academic_supervisor_id: acad_supervisor_id });
-    return res.status(200).json({ error: false, message: 'Academic supervisor assigned successfully.', data: placement });
+    if (professional_supervisor_id) {
+      const supervisor = await ProfSupervisor.findByPk(professional_supervisor_id);
+      if (!supervisor) return res.status(404).json({ error: true, message: 'Professional supervisor not found.' });
+      updates.professional_supervisor_id = professional_supervisor_id;
+    }
+
+    await placement.update(updates);
+
+    await logAudit(req, 'COORDINATOR_REVIEW', { 
+      placement_id: placement.placement_id, 
+      assigned_academic_id: acad_supervisor_id || placement.academic_supervisor_id,
+      assigned_professional_id: professional_supervisor_id || placement.professional_supervisor_id
+    });
+
+    return res.status(200).json({ error: false, message: 'Supervisors assigned successfully.', data: placement });
   } catch (err) {
     console.error('[placement.controller] assignSupervisors:', err);
-    return res.status(500).json({ error: true, message: 'Failed to assign academic supervisor.', code: 'SERVER_ERROR' });
+    return res.status(500).json({ error: true, message: 'Failed to assign supervisors.', code: 'SERVER_ERROR' });
   }
 };
 
@@ -192,23 +220,55 @@ const closePlacement = async (req, res) => {
     });
     if (!placement) return res.status(404).json({ error: true, message: 'Placement not found.' });
 
+    // If academic supervisor, verify they are explicitly assigned to this placement
+    if (req.user.role === 'ACAD_SUPERVISOR') {
+      const acad = await AcadSupervisor.findOne({ where: { user_id: req.user.user_id } });
+      if (!acad || placement.academic_supervisor_id !== acad.acad_supervisor_id) {
+        return res.status(403).json({
+          error: true,
+          message: 'Supervision Privacy: Only the assigned Academic Supervisor or Career Services can close this placement.',
+          code: 'AUTH_SUPERVISOR_MISMATCH'
+        });
+      }
+    }
+
     if (isPlacementFrozen(placement.lifecycle_state)) {
-      return res.status(400).json({ error: true, message: 'BR-6: Placement is already completed/closed.' });
+      return res.status(400).json({ error: true, message: 'Placement is already completed/closed.' });
     }
     if (placement.lifecycle_state !== 'ACTIVE') {
       return res.status(400).json({ error: true, message: 'Only active placements can be completed.' });
     }
 
-    // BR-9: Career Service validates final evaluation exists before closing
+    // Career Service validates final evaluation exists before closing
     if (!placement.FinalEvaluation) {
       return res.status(400).json({
         error: true,
-        message: 'BR-9: Placement cannot be closed. The Professional Supervisor must submit a final evaluation first.',
+        message: 'Placement cannot be closed. The Professional Supervisor must submit a final evaluation first.',
         code: 'FINAL_EVALUATION_MISSING'
       });
     }
 
-    await placement.update({ lifecycle_state: 'COMPLETED' });
+    const { academic_grade } = req.body;
+    if (academic_grade) {
+      // Validate grade scale 0.00 to 20.00
+      const numericGrade = parseFloat(academic_grade);
+      if (isNaN(numericGrade) || numericGrade < 0 || numericGrade > 20) {
+        return res.status(400).json({ error: true, message: 'Academic grade must be a number between 0.00 and 20.00.' });
+      }
+    }
+
+    await placement.update({ 
+      lifecycle_state: 'COMPLETED',
+      academic_grade: academic_grade || null
+    });
+
+    await logAudit(req, 'PLACEMENT_STATE_MUTATION', { 
+      placement_id: placement.placement_id, 
+      old_state: 'ACTIVE', 
+      new_state: 'COMPLETED',
+      academic_grade
+    });
+
     return res.status(200).json({ error: false, message: 'Placement validated and marked COMPLETED successfully.', data: placement });
   } catch (err) {
     console.error('[placement.controller] closePlacement:', err);
@@ -233,7 +293,7 @@ const assignProfSupervisor = async (req, res) => {
     if (!placement) return res.status(404).json({ error: true, message: 'Placement not found.' });
 
     if (isPlacementFrozen(placement.lifecycle_state)) {
-      return res.status(400).json({ error: true, message: 'BR-6: Placement is frozen.' });
+      return res.status(400).json({ error: true, message: 'Placement is frozen.' });
     }
     if (!email) {
       return res.status(400).json({ error: true, message: 'Supervisor email is required.' });
@@ -284,6 +344,12 @@ const assignProfSupervisor = async (req, res) => {
     }
 
     await placement.update({ professional_supervisor_id: profSup.prof_supervisor_id });
+    
+    await logAudit(req, 'COORDINATOR_REVIEW', { 
+      placement_id: placement.placement_id, 
+      assigned_professional_id: profSup.prof_supervisor_id 
+    });
+
     return res.status(200).json({ error: false, message: 'Professional supervisor invited and assigned successfully.', data: placement });
   } catch (err) {
     console.error('[placement.controller] assignProfSupervisor:', err);
@@ -295,6 +361,7 @@ module.exports = {
   getPendingPlacements,
   getAllPlacements,
   reviewPlacement,
+  activatePlacement,
   resubmitPlacement,
   assignSupervisors,
   closePlacement,

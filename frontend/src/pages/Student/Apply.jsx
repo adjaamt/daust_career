@@ -13,6 +13,7 @@ const Apply = () => {
   const [loading, setLoading] = useState(false);
   const [submittingId, setSubmittingId] = useState(null);
   const [handshakeId, setHandshakeId] = useState(null);
+  const [hasActivePlacement, setHasActivePlacement] = useState(false);
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
 
@@ -31,13 +32,18 @@ const Apply = () => {
     setLoading(true);
     setError('');
     try {
-      const [oppRes, appRes] = await Promise.all([
+      const [oppRes, appRes, placementRes] = await Promise.all([
         axios.get('http://localhost:5000/api/applications/opportunities'),
-        axios.get('http://localhost:5000/api/applications/applications/my')
+        axios.get('http://localhost:5000/api/applications/applications/my'),
+        axios.get('http://localhost:5000/api/placements/all')
       ]);
 
       if (!oppRes.data.error) setOpportunities(oppRes.data.data);
       if (!appRes.data.error) setMyApplications(appRes.data.data);
+      if (!placementRes.data.error) {
+        const active = placementRes.data.data.some(p => p.lifecycle_state === 'ACTIVE');
+        setHasActivePlacement(active);
+      }
     } catch (err) {
       console.error('[Apply.jsx] fetchData error:', err);
       setError('Failed to fetch opportunity data. Check if backend server is active.');
@@ -176,6 +182,13 @@ const Apply = () => {
         </div>
       )}
 
+      {hasActivePlacement && (
+        <div className="p-4 rounded-2xl bg-amber-50 border border-amber-200 text-amber-800 text-sm font-medium flex items-center gap-3 animate-in fade-in duration-200">
+          <AlertCircle className="w-5 h-5 shrink-0 text-amber-600" />
+          <span>You currently have an ACTIVE internship placement and are restricted from applying to new opportunities.</span>
+        </div>
+      )}
+
       <div className="grid grid-cols-1 xl:grid-cols-3 gap-8">
         {/* Left column: Browse Job postings */}
         <div className="xl:col-span-2 space-y-6">
@@ -231,7 +244,24 @@ const Apply = () => {
                           <MapPin className="w-3.5 h-3.5 text-indigo-500" />
                           {opp.Organization?.corporate_address || 'Remote'}
                         </span>
+                        <span className="flex items-center gap-1.5">
+                          <Clock className="w-3.5 h-3.5 text-indigo-500" />
+                          Duration: {opp.duration_months} {opp.duration_months === 1 ? 'Month' : 'Months'}
+                        </span>
                       </div>
+                      
+                      {opp.tech_requirements && (
+                        <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                          {opp.tech_requirements.split(',').map((req, idx) => {
+                            const trimmed = req.trim();
+                            return trimmed ? (
+                              <span key={idx} className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-slate-100 text-slate-650 border border-slate-200/60">
+                                {trimmed}
+                              </span>
+                            ) : null;
+                          })}
+                        </div>
+                      )}
                       
                       <p className="text-xs text-slate-600 font-sans line-clamp-3 pt-2">{opp.description}</p>
                     </div>
@@ -244,7 +274,7 @@ const Apply = () => {
                       ) : (
                         <button
                           onClick={() => handleApply(opp.opportunity_id)}
-                          disabled={submittingId !== null || opp.available_slots <= 0}
+                          disabled={submittingId !== null || opp.available_slots <= 0 || hasActivePlacement}
                           className="w-full md:w-auto px-5 py-3 rounded-xl glass-btn-primary text-xs font-semibold cursor-pointer disabled:opacity-50 text-center"
                         >
                           {submittingId === opp.opportunity_id ? 'Applying...' : 'Apply Now'}

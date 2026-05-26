@@ -11,7 +11,9 @@ const {
   handshake,
   getOrgApplications,
   getOrgOpportunities,
-  getAcceptedApplications
+  getAcceptedApplications,
+  updateOrgProfile,
+  getOrgProfile
 } = require('../controllers/application.controller');
 const { authenticate, authorize } = require('../middleware/auth.middleware');
 
@@ -27,4 +29,8 @@ router.get('/applications/org', authenticate, authorize('ORG_REP'), getOrgApplic
 router.get('/opportunities/org', authenticate, authorize('ORG_REP'), getOrgOpportunities);
 router.get('/applications/accepted', authenticate, authorize('CAREER_STAFF'), getAcceptedApplications);
 
+router.get('/org/profile', authenticate, authorize('ORG_REP'), getOrgProfile);
+router.put('/org/profile', authenticate, authorize('ORG_REP'), updateOrgProfile);
+
 module.exports = router;
+

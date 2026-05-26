@@ -159,7 +159,7 @@ const ReviewMatches = () => {
           {placements.map((p) => {
             const hasAcademic = !!p.academic_supervisor_id;
             const hasProfessional = !!p.professional_supervisor_id;
-            const isReadyToActivate = hasAcademic; // BR-3 requires Academic Supervisor
+            const isReadyToActivate = hasAcademic; // Requires Academic Supervisor
 
             return (
               <GlassCard key={p.placement_id} className="bg-white border-slate-200 hover:border-slate-350 shadow-sm p-6">

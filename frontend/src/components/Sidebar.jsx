@@ -19,6 +19,7 @@ const Sidebar = ({ user, onLogout }) => {
         ];
       case 'ORG_REP':
         return [
+          { to: '/org/profile', label: 'Workspace Settings', icon: User },
           { to: '/org/jobs', label: 'Post Opportunity', icon: PlusCircle },
           { to: '/org/handshakes', label: 'Match Handshakes', icon: Layers },
           { to: '/org/interns', label: 'Manage Interns', icon: Users }
@@ -30,7 +31,8 @@ const Sidebar = ({ user, onLogout }) => {
         ];
       case 'ACAD_SUPERVISOR':
         return [
-          { to: '/professor/acknowledge', label: 'Acknowledge Logs', icon: ShieldCheck }
+          { to: '/professor/acknowledge', label: 'Acknowledge Logs', icon: ShieldCheck },
+          { to: '/professor/close', label: 'Close Placements', icon: ShieldCheck }
         ];
       case 'CAREER_STAFF':
         return [
